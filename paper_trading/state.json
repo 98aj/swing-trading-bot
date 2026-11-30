@@ -1,0 +1,93 @@
+{
+ "params": {
+  "start": "2026-11-27",
+  "end": null,
+  "capital": 100000.0,
+  "top_n": 8,
+  "exit_rank": 16,
+  "lb_short": 126,
+  "lb_long": 252,
+  "vol_lb": 126,
+  "min_turnover_cr": 10.0,
+  "atr_mult": 4.0,
+  "stop_check": "daily",
+  "regime": "breadth",
+  "breadth_min": 0.4,
+  "risk_on_sleeve": null,
+  "risk_off_sleeve": "GOLDBEES",
+  "cash_rate": 0.06,
+  "slippage": 0.001,
+  "brokerage": 20.0,
+  "dp_charge": 20.0,
+  "tax": true,
+  "universe": "nifty200",
+  "skip_recent": 21,
+  "near_high": null,
+  "min_up_frac": null,
+  "sizing": "equal",
+  "sector_cap": null,
+  "rebal_weeks": 1,
+  "etf_rank": [],
+  "etf_max": 2,
+  "etf_riskoff": true,
+  "etf_score": "voladj",
+  "etf_min_turnover_cr": 0.5
+ },
+ "cash": 100000.0,
+ "costs": 0.0,
+ "pos": {},
+ "pending_sell": {},
+ "pending_buy": [
+  [
+   "LAURUSLABS",
+   12500.0
+  ],
+  [
+   "LENSKART",
+   12500.0
+  ],
+  [
+   "DIVISLAB",
+   12500.0
+  ],
+  [
+   "FEDERALBNK",
+   12500.0
+  ],
+  [
+   "NYKAA",
+   12500.0
+  ],
+  [
+   "AUROPHARMA",
+   12500.0
+  ],
+  [
+   "TVSMOTOR",
+   12500.0
+  ],
+  [
+   "MOTHERSON",
+   12500.0
+  ]
+ ],
+ "sleeve_target": null,
+ "tax": {
+  "st": 0.0,
+  "lt": 0.0,
+  "cf_st": 0.0,
+  "cf_lt": 0.0,
+  "paid": []
+ },
+ "trades": [],
+ "equity": [
+  [
+   "2026-11-27T00:00:00",
+   100000.0
+  ]
+ ],
+ "last_px": {},
+ "week_count": 1,
+ "started": true,
+ "last_date": "2026-11-27T00:00:00"
+}

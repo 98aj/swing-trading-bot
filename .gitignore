@@ -1,0 +1,10 @@
+.env
+.venv/
+data/
+reports/*.png
+__pycache__/
+
+# runtime output
+paper_trading/logs/
+paper_trading/*.tmp
+*.pyc
