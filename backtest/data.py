@@ -36,19 +36,49 @@ session.headers.update({"Accept": "application/json", "User-Agent": "Mozilla/5.0
 
 
 def load_master(refresh: bool = False) -> list[dict]:
+    DATA.mkdir(parents=True, exist_ok=True)
     p = DATA / "NSE.json.gz"
-    if refresh or not p.exists():
-        p.write_bytes(session.get(MASTER_URL, timeout=60).content)
+    if not refresh and p.exists():
+        try:
+            return json.loads(gzip.decompress(p.read_bytes()))
+        except (OSError, ValueError):   # corrupt / partial download: fetch again
+            pass
+    r = session.get(MASTER_URL, timeout=60)
+    r.raise_for_status()
+    p.write_bytes(r.content)
     return json.loads(gzip.decompress(p.read_bytes()))
 
 
+BUNDLED_LISTS = Path(__file__).resolve().parent / "index_lists"
+LIST_COLS = {"Symbol", "ISIN Code", "Industry"}
+
+
+def _valid_list(text: str) -> bool:
+    first = text.lstrip("﻿").splitlines()[0] if text.strip() else ""
+    return all(c in first for c in LIST_COLS)
+
+
 def load_index_list(name: str = "nifty200", refresh: bool = False) -> pd.DataFrame:
-    """Current constituents of an NSE index (columns: Company Name, Industry, Symbol, ISIN Code)."""
+    """Current constituents of an NSE index (columns: Company Name, Industry, Symbol, ISIN Code).
+
+    niftyindices.com often blocks cloud servers and returns an HTML page instead of the CSV.
+    So: use the cached copy if valid, else try downloading, else fall back to the copy
+    bundled in backtest/index_lists/ (refresh that every ~6 months when NSE rebalances)."""
+    DATA.mkdir(parents=True, exist_ok=True)
     p = DATA / f"{name}.csv"
-    if refresh or not p.exists():
-        r = session.get(INDEX_LIST_URL.format(name=name), timeout=30)
-        r.raise_for_status()
-        p.write_text(r.text, encoding="utf-8")
+    if refresh or not p.exists() or not _valid_list(p.read_text(encoding="utf-8", errors="ignore")):
+        text = ""
+        try:
+            r = session.get(INDEX_LIST_URL.format(name=name), timeout=30)
+            if r.ok:
+                text = r.text
+        except requests.RequestException:
+            pass
+        if not _valid_list(text):
+            print(f"note: could not download the {name} list (site blocked or offline); "
+                  f"using the bundled copy")
+            text = (BUNDLED_LISTS / f"{name}.csv").read_text(encoding="utf-8")
+        p.write_text(text, encoding="utf-8")
     return pd.read_csv(p)
 
 
