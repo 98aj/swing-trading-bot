@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 CANDLES = DATA / "candles"
 MASTER_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
-INDEX_LIST_URL = "https://niftyindices.com/IndexConstituent/ind_{name}list.csv"
+INDEX_LIST_URLS = ("https://nsearchives.nseindia.com/content/indices/ind_{name}list.csv",
+                   "https://niftyindices.com/IndexConstituent/ind_{name}list.csv")
 INDEX_LISTS = ("nifty200", "nifty500")
 HIST_URL = "https://api.upstox.com/v3/historical-candle/{key}/days/1/{to}/{frm}"
 
@@ -38,15 +39,23 @@ session.headers.update({"Accept": "application/json", "User-Agent": "Mozilla/5.0
 def load_master(refresh: bool = False) -> list[dict]:
     DATA.mkdir(parents=True, exist_ok=True)
     p = DATA / "NSE.json.gz"
-    if not refresh and p.exists():
+    fresh = p.exists() and time.time() - p.stat().st_mtime < 7 * 86400
+    if not refresh and fresh:
         try:
             return json.loads(gzip.decompress(p.read_bytes()))
         except (OSError, ValueError):   # corrupt / partial download: fetch again
             pass
-    r = session.get(MASTER_URL, timeout=60)
-    r.raise_for_status()
-    p.write_bytes(r.content)
-    return json.loads(gzip.decompress(p.read_bytes()))
+    try:   # refreshed weekly (new listings, renamed symbols)
+        r = session.get(MASTER_URL, timeout=60)
+        r.raise_for_status()
+        data = json.loads(gzip.decompress(r.content))
+        p.write_bytes(r.content)
+        return data
+    except Exception as e:
+        if p.exists():
+            print(f"warn: instrument list refresh failed ({e}); using cached copy")
+            return json.loads(gzip.decompress(p.read_bytes()))
+        raise
 
 
 BUNDLED_LISTS = Path(__file__).resolve().parent / "index_lists"
@@ -58,28 +67,72 @@ def _valid_list(text: str) -> bool:
     return all(c in first for c in LIST_COLS)
 
 
-def load_index_list(name: str = "nifty200", refresh: bool = False) -> pd.DataFrame:
+def _symbols(text: str) -> set[str]:
+    import io
+    return set(pd.read_csv(io.StringIO(text))["Symbol"]) if _valid_list(text) else set()
+
+
+def load_index_list(name: str = "nifty200", refresh: bool = False, max_age_days: int = 7) -> pd.DataFrame:
     """Current constituents of an NSE index (columns: Company Name, Industry, Symbol, ISIN Code).
 
-    niftyindices.com often blocks cloud servers and returns an HTML page instead of the CSV.
-    So: use the cached copy if valid, else try downloading, else fall back to the copy
-    bundled in backtest/index_lists/ (refresh that every ~6 months when NSE rebalances)."""
+    NSE reshuffles the Nifty indices every March and September. The list is kept current by:
+      1. a fresh download from niftyindices.com at most once every `max_age_days`;
+      2. else the copy bundled in backtest/index_lists/ when it is newer than the cache
+         (update it with `python -m backtest.data --update-lists` on a PC, commit, and
+         `git pull` on the server: niftyindices.com blocks many cloud servers);
+      3. else the cached copy.
+    Changes in membership are printed (they show up in the daily log)."""
     DATA.mkdir(parents=True, exist_ok=True)
     p = DATA / f"{name}.csv"
-    if refresh or not p.exists() or not _valid_list(p.read_text(encoding="utf-8", errors="ignore")):
-        text = ""
+    bundled = BUNDLED_LISTS / f"{name}.csv"
+    old = p.read_text(encoding="utf-8", errors="ignore") if p.exists() else ""
+    new = old if _valid_list(old) else ""
+    if bundled.exists() and (not new or bundled.stat().st_mtime > p.stat().st_mtime):
+        new = bundled.read_text(encoding="utf-8")
+    stale = not p.exists() or time.time() - p.stat().st_mtime > max_age_days * 86400
+    if refresh or stale or not new:
+        got = _download_list(name)
+        if got:
+            new = got
+    if not new:
+        raise RuntimeError(f"no valid {name} list: download blocked and no bundled copy")
+    if new != old:
+        before, after = _symbols(old), _symbols(new)
+        if before and before != after:
+            print(f"{name} list changed: added {sorted(after - before) or '-'}, "
+                  f"removed {sorted(before - after) or '-'}")
+    p.write_text(new, encoding="utf-8")   # also marks the list as checked today
+    return pd.read_csv(p)
+
+
+def _download_list(name: str) -> str:
+    """Official list CSV from NSE (archive first, then niftyindices.com); '' if blocked."""
+    for url in INDEX_LIST_URLS:
         try:
-            r = session.get(INDEX_LIST_URL.format(name=name), timeout=30)
-            if r.ok:
-                text = r.text
+            r = session.get(url.format(name=name), timeout=30)
+            if r.ok and _valid_list(r.text):
+                return r.text
         except requests.RequestException:
             pass
-        if not _valid_list(text):
-            print(f"note: could not download the {name} list (site blocked or offline); "
-                  f"using the bundled copy")
-            text = (BUNDLED_LISTS / f"{name}.csv").read_text(encoding="utf-8")
-        p.write_text(text, encoding="utf-8")
-    return pd.read_csv(p)
+    return ""
+
+
+def update_bundled_lists() -> None:
+    """Download the latest index lists into backtest/index_lists/ (run on a PC, then commit)."""
+    BUNDLED_LISTS.mkdir(parents=True, exist_ok=True)
+    for name in INDEX_LISTS:
+        text = _download_list(name)
+        if not text:
+            raise SystemExit(f"{name}: download failed or blocked by every source")
+        f = BUNDLED_LISTS / f"{name}.csv"
+        old = f.read_text(encoding="utf-8") if f.exists() else ""
+        before, after = _symbols(old), _symbols(text)
+        f.write_text(text, encoding="utf-8")
+        if not before:
+            print(f"{name}: {len(after)} stocks saved")
+        else:
+            print(f"{name}: {len(after)} stocks; added {sorted(after - before) or '-'}, "
+                  f"removed {sorted(before - after) or '-'}")
 
 
 def build_universe(refresh: bool = False) -> dict[str, str]:
@@ -259,5 +312,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", default="2010-01-01")
     ap.add_argument("--refresh", action="store_true")
+    ap.add_argument("--update-lists", action="store_true",
+                    help="download the latest Nifty 200/500 lists into backtest/index_lists/")
     a = ap.parse_args()
-    download(date.fromisoformat(a.start), a.refresh)
+    if a.update_lists:
+        update_bundled_lists()
+    else:
+        download(date.fromisoformat(a.start), a.refresh)

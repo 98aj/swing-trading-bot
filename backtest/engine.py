@@ -480,7 +480,12 @@ class Simulator:
         self.last_rank = sc
         rank = {s: k + 1 for k, s in enumerate(sc.index)}
         for sym in self.pos:
-            if sym not in self.slot_syms or sym in self.pending_sell:
+            if sym in self.pending_sell or sym in self.sleeves:
+                continue
+            if sym not in self.slot_syms:
+                # held stock dropped out of the index at a rebalance (live/paper only; the
+                # backtest's universe never shrinks under a holding) -> treat as rank exit
+                self.pending_sell[sym] = "left index"
                 continue
             c, m = self._px(sym, d, C), self.sma200.at[d, sym]
             below = c is not None and not pd.isna(m) and c < m

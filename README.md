@@ -345,5 +345,23 @@ The survivorship test needs about 4 GB RAM, so run it on a PC rather than a smal
 
 - Stops are checked on daily closes, not intraday, so a stock can gap well below its stop.
 - Paper fills assume the official open price plus 0.1% slippage; real fills on less liquid stocks can be worse.
-- The Nifty 200 list (`data/nifty200.csv`) should be refreshed every 6 months, when NSE reshuffles the index.
+- See "When the Nifty 200 list changes" below for how index reshuffles are handled.
 - The honest backtest approximates past Nifty 200 lists by traded value, and results are sensitive to the exact universe size.
+
+## When the Nifty 200 list changes
+
+NSE reshuffles the Nifty indices twice a year, effective after the last trading day of **March** and **September**.
+
+**What the bot does on its own:**
+- **Checks the list weekly.** The daily run downloads the official list from NSE (nsearchives.nseindia.com, with niftyindices.com as a backup) at most once every 7 days. Changes show up in the day's log, for example `nifty200 list changed: added [...], removed [...]`.
+- **Adds new stocks.** Stocks added to the index get their full price history downloaded automatically and can be bought from the next weekly signal.
+- **Sells removed stocks you hold.** A holding that leaves the index is sold at the next weekly signal (reason `left index`) and replaced by the next-ranked stock, the same as a rank exit.
+
+**If the server can't download the list**, because NSE blocks some cloud servers, the bot uses the copy bundled in `backtest/index_lists/`. Refresh that copy after each reshuffle (early April and early October) from a PC that can reach NSE:
+
+```bash
+python -m backtest.data --update-lists     # prints what was added and removed
+git add backtest/index_lists && git commit -m "Update Nifty lists" && git push
+```
+
+Then run `git pull` on the server. The newer bundled copy takes over automatically on the next run.
