@@ -190,22 +190,115 @@ If you also commit on your PC, don't commit `paper_trading/` from there: the ins
 
 ---
 
-## Run it on Windows (local PC)
+## Run it on a Windows instance (Windows Server 2019/2022/2025 or Windows 10/11)
+
+A VM with 2 GB RAM is enough; 4 GB makes Windows itself more comfortable. Connect with Remote Desktop and open **PowerShell as Administrator**.
+
+### 1. Set the server clock to Indian time
+
+The schedule below says 18:30, which means the server's local time.
 
 ```powershell
+Set-TimeZone -Id "India Standard Time"
+```
+
+### 2. Install Python 3.12 and Git
+
+With winget (Windows 10/11, Server 2025):
+
+```powershell
+winget install -e --id Python.Python.3.12 --scope machine
+winget install -e --id Git.Git
+```
+
+Without winget (Server 2019/2022), download and install silently:
+
+```powershell
+$ProgressPreference = "SilentlyContinue"
+Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile $env:TEMP\py.exe
+Start-Process $env:TEMP\py.exe -Wait -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0"
+Invoke-WebRequest https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-64-bit.exe -OutFile $env:TEMP\git.exe
+Start-Process $env:TEMP\git.exe -Wait -ArgumentList "/VERYSILENT /NORESTART"
+```
+
+**Close and reopen PowerShell (as Administrator)** so it picks up the new PATH, then check:
+
+```powershell
+python --version      # Python 3.12.x
+git --version
+```
+
+### 3. Get the code and install the packages
+
+```powershell
+mkdir C:\bots -Force; cd C:\bots
+git clone https://github.com/98aj/swing-trading-bot.git
+cd C:\bots\swing-trading-bot
 python -m venv .venv
+.venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python -m backtest.data                 # first time only
-& .\run_paper_daily.ps1                               # daily run (any time after ~4 pm IST)
 ```
 
-To schedule it every weekday at 18:30, which only works while the PC is on:
+For a private repository, `git clone` asks you to sign in to GitHub. Use your GitHub username and a **personal access token** (GitHub → Settings → Developer settings → Personal access tokens) as the password.
+
+### 4. Download the market data (first time only, ~15 minutes)
 
 ```powershell
-schtasks /Create /TN "SwingBotPaper" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 18:30 /TR "powershell -NoProfile -ExecutionPolicy Bypass -File \"C:\path\to\swing-trading-bot\run_paper_daily.ps1\""
+.venv\Scripts\python -m backtest.data
 ```
 
-If the PC is often off at that time, just run it whenever the PC is on (the next morning before 9:15 is fine). Missed days are caught up.
+### 5. Test a run
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\bots\swing-trading-bot\run_paper_daily.ps1
+Get-Content C:\bots\swing-trading-bot\paper_trading\status.md
+```
+
+The log in `paper_trading\logs\` should end with `=== exit code 0 ===`.
+
+### 6. Schedule it
+
+This creates a task that runs Monday–Friday at 18:30 IST. It runs under the SYSTEM account, so it keeps working after you disconnect from Remote Desktop, and it catches up a missed run when the server comes back.
+
+```powershell
+$action   = New-ScheduledTaskAction -Execute "powershell.exe" `
+            -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\bots\swing-trading-bot\run_paper_daily.ps1"' `
+            -WorkingDirectory "C:\bots\swing-trading-bot"
+$trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 18:30
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) `
+            -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15)
+Register-ScheduledTask -TaskName "SwingBotPaper" -Action $action -Trigger $trigger -Settings $settings `
+            -User "SYSTEM" -RunLevel Highest -Force
+```
+
+Check and test it:
+
+```powershell
+Start-ScheduledTask -TaskName "SwingBotPaper"                                  # run once now
+Get-ScheduledTaskInfo -TaskName "SwingBotPaper" | Select LastRunTime, LastTaskResult, NextRunTime
+```
+
+`LastTaskResult` should be `0`. To remove the task later: `Unregister-ScheduledTask -TaskName "SwingBotPaper" -Confirm:$false`.
+
+### 7. Daily check
+
+Connect with Remote Desktop and open `C:\bots\swing-trading-bot\paper_trading\status.md`, or run:
+
+```powershell
+Get-Content C:\bots\swing-trading-bot\paper_trading\status.md
+```
+
+### Updating the code later
+
+```powershell
+cd C:\bots\swing-trading-bot
+git pull
+.venv\Scripts\pip install -r requirements.txt
+```
+
+### On a local PC instead
+
+Use the same steps 2–6. If the PC is often off at 18:30, `-StartWhenAvailable` runs the task when the PC next starts. You can also just run the script whenever the PC is on: missed days are caught up.
 
 ---
 
