@@ -194,47 +194,56 @@ If you also commit on your PC, don't commit `paper_trading/` from there: the ins
 
 A VM with 2 GB RAM is enough; 4 GB makes Windows itself more comfortable. Connect with Remote Desktop and open **PowerShell as Administrator**.
 
-### 1. Set the server clock to Indian time
+> **Sharing the server with MT5 or other bots?** This setup is built not to interfere:
+> - It doesn't change the server's time zone.
+> - It doesn't change PATH, the `py` launcher, or `.py` file associations.
+> - It lives in its own folder with its own packages.
+> - It runs about 1 minute a day at below-normal CPU priority, using a few hundred MB of RAM at peak.
 
-The schedule below says 18:30, which means the server's local time.
+### 1. Look at what's already installed (read-only)
 
 ```powershell
-Set-TimeZone -Id "India Standard Time"
+Get-TimeZone | Select Id                                   # server time zone: leave it as it is
+py -0p 2>$null; where.exe python 2>$null                   # Python versions the other bots use
+Get-CimInstance Win32_OperatingSystem | Select @{n="FreeRAM_GB";e={[math]::Round($_.FreePhysicalMemory/1MB,1)}}
 ```
 
-### 2. Install Python 3.12 and Git
+Aim for at least 1 GB of free RAM while MT5 and the other bots are running.
 
-With winget (Windows 10/11, Server 2025):
+### 2. Python 3.11+ in its own folder, and Git
 
-```powershell
-winget install -e --id Python.Python.3.12 --scope machine
-winget install -e --id Git.Git
-```
+**If step 1 listed a Python 3.11, 3.12 or 3.13,** reuse it and skip the install: note its full path (for example `C:\Program Files\Python312\python.exe`) and use that path in step 3.
 
-Without winget (Server 2019/2022), download and install silently:
+**Otherwise,** install Python 3.12 into `C:\bots\python312`. These options skip PATH, the `py` launcher and file associations, so the other bots keep using exactly what they use today:
 
 ```powershell
+mkdir C:\bots -Force
 $ProgressPreference = "SilentlyContinue"
-Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile $env:TEMP\py.exe
-Start-Process $env:TEMP\py.exe -Wait -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0"
+Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile $env:TEMP\py312.exe
+Start-Process $env:TEMP\py312.exe -Wait -ArgumentList "/quiet InstallAllUsers=1 TargetDir=C:\bots\python312 PrependPath=0 Include_launcher=0 AssociateFiles=0 Shortcuts=0 Include_test=0"
+C:\bots\python312\python.exe --version                     # Python 3.12.10
+```
+
+> One edge case: if another bot is started with a bare `py` (no version, e.g. `py bot.py`), the existing `py` launcher picks the **newest** registered Python, which would now be 3.12. Check how your bots start first. Ones started with a full path or with `python` aren't affected.
+
+**Git:** this only adds the `git` command and doesn't affect Python or MT5. Skip it if `git --version` already works.
+
+```powershell
 Invoke-WebRequest https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-64-bit.exe -OutFile $env:TEMP\git.exe
 Start-Process $env:TEMP\git.exe -Wait -ArgumentList "/VERYSILENT /NORESTART"
 ```
 
-**Close and reopen PowerShell (as Administrator)** so it picks up the new PATH, then check:
-
-```powershell
-python --version      # Python 3.12.x
-git --version
-```
+Close and reopen PowerShell (as Administrator), then run `git --version`.
 
 ### 3. Get the code and install the packages
 
+The packages go into the bot's own `.venv` folder, separate from every other bot's Python packages.
+
 ```powershell
-mkdir C:\bots -Force; cd C:\bots
+cd C:\bots
 git clone https://github.com/98aj/swing-trading-bot.git
 cd C:\bots\swing-trading-bot
-python -m venv .venv
+C:\bots\python312\python.exe -m venv .venv      # or the full path of the existing Python from step 1
 .venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\pip install -r requirements.txt
 ```
@@ -258,15 +267,24 @@ The log in `paper_trading\logs\` should end with `=== exit code 0 ===`.
 
 ### 6. Schedule it
 
-This creates a task that runs Monday–Friday at 18:30 IST. It runs under the SYSTEM account, so it keeps working after you disconnect from Remote Desktop, and it catches up a missed run when the server comes back.
+This creates a task that runs Monday–Friday at 18:30 IST:
+- **Time zone:** it converts 18:30 IST to the server's own time zone, so nothing else on the server changes.
+- **Account:** it runs as SYSTEM, so it keeps working after you disconnect from Remote Desktop.
+- **Missed runs:** it catches up a missed run as soon as the server comes back.
+- **Priority:** it runs below normal, so MT5 and your other bots always get the CPU first.
+
+If the server's time zone uses daylight saving (US or Europe), the run shifts to 17:30 or 19:30 IST for part of the year. That's fine: any time after the 15:30 IST market close works.
 
 ```powershell
+$ist      = [TimeZoneInfo]::FindSystemTimeZoneById("India Standard Time")
+$at       = [TimeZoneInfo]::ConvertTime([datetime]"2026-12-02 18:30", $ist, [TimeZoneInfo]::Local)
+"Task will run at $($at.ToString('HH:mm')) server time = 18:30 IST"
 $action   = New-ScheduledTaskAction -Execute "powershell.exe" `
             -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\bots\swing-trading-bot\run_paper_daily.ps1"' `
             -WorkingDirectory "C:\bots\swing-trading-bot"
-$trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 18:30
+$trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At $at
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) `
-            -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15)
+            -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15) -Priority 7
 Register-ScheduledTask -TaskName "SwingBotPaper" -Action $action -Trigger $trigger -Settings $settings `
             -User "SYSTEM" -RunLevel Highest -Force
 ```
