@@ -59,7 +59,8 @@ class Params:
     breadth_min: float = 0.40           # for regime="breadth"
     risk_on_sleeve: str | None = None   # e.g. "NIFTYBEES"
     risk_off_sleeve: str | None = "GOLDBEES"
-    cash_rate: float = 0.06
+    cash_rate: float = 0.0              # idle cash earns nothing at the broker (was 6%, liquid-fund
+                                        #  assumption, until 2026-12-02); set 0.06 to model LIQUIDBEES
     slippage: float = 0.001             # per side
     brokerage: float = 20.0             # ₹ per executed order
     dp_charge: float = 20.0             # ₹ per stock sell

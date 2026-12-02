@@ -136,7 +136,8 @@ Get-Content C:\swing-trading-bot\paper_trading\journal.md
 - **No buys in the first few days?** That's normal. The bot only picks stocks on **Fridays**, so new accounts wait until then.
 - **Number of stocks stays fixed.** As the account grows, each stock gets more money, but the count (6 or 8) stays the same.
 - **Server turned off?** No problem. Next time it runs, it catches up on the missed days by itself.
-- **Expect ups and downs.** In past tests the strategy made about **16–21% a year**, but some periods fell by **35–40%** before recovering. Practise for at least **2–3 months** before thinking about real money.
+- **Expect ups and downs.** In past tests the strategy made about **16% a year with ₹50,000** and **19% a year with ₹1,00,000**, but some periods fell by **35–40%** before recovering. Practise for at least **2–3 months** before thinking about real money.
+- **Cash earns nothing.** Money waiting between trades earns no interest, just like in a real Upstox account.
 - **Run the bot on one computer only.** If it runs on both your PC and the server, you'll have two separate accounts.
 
 ---

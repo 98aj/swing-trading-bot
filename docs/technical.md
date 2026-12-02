@@ -24,10 +24,10 @@ It uses Upstox market data. **It never places real orders**: paper trading only 
 | Version | Return per year | Worst fall | ₹1L became |
 |---|---|---|---|
 | Today's Nifty 200 list (has survivorship bias) | 21–23% | −31% | ~₹25L |
-| **Honest: past lists each year, delisted stocks included** | **~20%** | **−36% (v3.1)** | ~₹19L |
+| **Honest: past lists each year, delisted stocks included** | **~19%** | **−37% (v3.1)** | ~₹16.6L |
 | Nifty 200 index | 10% | −38% | ₹4.6L |
 
-**Realistic expectation: 16–21% a year, with falls of 35–40% possible along the way.**
+**Realistic expectation: about 19% a year at ₹1L (8 stocks) and 16% at ₹50k (6 stocks), with falls of 35–40% possible along the way.** Idle cash earns no interest (`cash_rate=0`, like a real broker account). Earlier figures assumed 6% on idle cash, which added about 1% a year.
 Details: [`reports/survivorship.md`](reports/survivorship.md) and [`reports/improve.md`](reports/improve.md).
 
 ---
