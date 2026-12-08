@@ -118,6 +118,30 @@ schtasks /Create /TN SwingBotPaperOpen /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 03:
 (India Standard Time: use `09:20`. Eastern US: `22:50` the night before.) If this run is
 ever missed, the evening leg still fills the orders — so nothing breaks.
 
+### Already running the bot? Update it like this
+
+If the bot is **already set up** on your server and you just want the newest version,
+do this. It's only two steps, and your practice account is **not** touched.
+
+**1. Get the newest version** (always do this one):
+
+```powershell
+cd C:\swing-trading-bot
+git pull
+```
+
+That's all that's needed. Your existing evening task keeps working exactly as before.
+
+**2. (Optional) Turn on the morning run** — only if you want the bot to *buy in the
+morning*, like real trading. On a **UTC** server:
+
+```powershell
+schtasks /Create /TN SwingBotPaperOpen /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 03:50 /RU SYSTEM /F /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\swing-trading-bot\run_paper_open.ps1"
+```
+
+(India Standard Time: use `09:20`. Eastern US: `22:50`.) **Don't** delete or change your
+old evening task — it stays, and it's the safety net if the morning run is ever missed.
+
 ### Going live (real orders)
 
 When you're ready to trade real money, see [`live/README.md`](live/README.md). It uses the

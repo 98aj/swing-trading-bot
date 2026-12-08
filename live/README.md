@@ -42,6 +42,35 @@ paper evening leg. `live.run plan` reads it and writes a concrete, sized order p
 python -m live.run check     # token valid today? funds? positions?
 ```
 
+## Set up the two daily runs (simple steps)
+
+Run these **on the whitelisted static-IP machine**, in PowerShell. They are **safe to add
+now**: the morning run ships in dry-run mode — it prints what it *would* do and sends **no
+real orders** until you add `--live` yourself (see "Going live for real" below).
+
+**Step A — evening run** (decides tomorrow's orders). On a **UTC** server, run it at
+**13:10** — a few minutes *after* the paper evening task, because it reads that task's
+decision:
+
+```powershell
+schtasks /Create /TN SwingBotLivePlan /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 13:10 /RU SYSTEM /F /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\swing-trading-bot\run_live_eod.ps1"
+```
+
+**Step B — morning run** (places the orders at the open). On a **UTC** server, run it at
+**03:32** (= 9:02 am India time, during the pre-open window):
+
+```powershell
+schtasks /Create /TN SwingBotLiveOpen /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 03:32 /RU SYSTEM /F /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\swing-trading-bot\run_live_open.ps1"
+```
+
+(India Standard Time: use `18:40` for the evening run and `09:02` for the morning run.)
+
+**Going live for real.** Both tasks run in dry-run first. Watch them for several days and
+compare against your paper account. When you fully trust it, open
+`C:\swing-trading-bot\run_live_open.ps1`, add `--live` to the `execute` line, and save. Only
+then does the morning run place real orders. Remember: a fresh Upstox token must be in
+`.env` each morning **before** the 03:32 run (see Prerequisites above).
+
 ## Timing — why the morning leg is earlier than paper
 
 Paper's `open` runs ~9:20 IST: it just reads the opening print after it happens. Live must
