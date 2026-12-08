@@ -301,6 +301,41 @@ def update(lists: tuple[str, ...] = ("nifty200",), extra: tuple[str, ...] = (),
     return problems
 
 
+def update_intraday(symbols: tuple[str, ...]) -> list[str]:
+    """Upsert TODAY's forming candle for `symbols` (plus NIFTY50, which drives the
+    trading calendar) from the intraday endpoint. Used by the paper/live MORNING leg:
+    once the market is open the candle's OPEN is the real opening print, which is all
+    the execution leg needs. High/low/close are provisional and get overwritten by the
+    evening `update()` with the final daily candle, so this never corrupts the cache.
+    Returns a list of problems (symbols with no intraday candle yet, etc.)."""
+    master = load_master()
+    eq = {i["trading_symbol"]: i["instrument_key"] for i in master if i.get("segment") == "NSE_EQ"}
+    upath = DATA / "universe.csv"
+    known = pd.read_csv(upath, index_col=0)["instrument_key"].to_dict() if upath.exists() else {}
+    keys: dict[str, str] = {"NIFTY50": INDICES["NIFTY50"]}   # calendar driver must have today's row
+    for s in symbols:
+        k = known.get(s) or eq.get(s)
+        if k:
+            keys[s] = k
+    today = now_ist().date()
+    problems = []
+    for sym, key in keys.items():
+        try:
+            tc = _today_candle(key)
+            if tc.empty or tc.index[-1].date() != today:
+                problems.append(f"{sym}: no intraday candle yet (market open after 9:15 IST?)")
+                continue
+            out = CANDLES / f"{sym}.csv"
+            old = pd.read_csv(out, index_col="date", parse_dates=True) if out.exists() else pd.DataFrame()
+            row = tc.loc[[tc.index[-1]]]
+            new = pd.concat([old[~old.index.isin(row.index)], row]).sort_index()
+            new = new[~new.index.duplicated(keep="last")]
+            new.to_csv(out)
+        except Exception as e:
+            problems.append(f"{sym}: {e}")
+    return problems
+
+
 def load_prices(field: str = "close") -> pd.DataFrame:
     """Wide DataFrame (date x symbol) of one OHLCV field from the cache."""
     frames = {p.stem: pd.read_csv(p, index_col="date", parse_dates=True)[field]

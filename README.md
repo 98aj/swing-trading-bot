@@ -101,6 +101,30 @@ schtasks /Query /TN SwingBotPaper /V /FO LIST | findstr /C:"Next Run Time" /C:"L
 
 **That's it! Setup is done.** The bot now runs by itself every weekday.
 
+### Step 7 (optional): add the morning run, so paper matches live timing
+
+The task above is the **evening "decide" leg** — it marks the close and queues the next
+orders. By default it also fills those orders itself (using the recorded open), so your
+numbers are correct with just that one task.
+
+To make paper rehearse **live** trading exactly (decide in the evening, *execute at the
+open* the next morning), add a second task for the **morning "execute" leg**. On a **UTC**
+server it runs at **03:50** (= 9:20 am India time):
+
+```powershell
+schtasks /Create /TN SwingBotPaperOpen /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 03:50 /RU SYSTEM /F /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\swing-trading-bot\run_paper_open.ps1"
+```
+
+(India Standard Time: use `09:20`. Eastern US: `22:50` the night before.) If this run is
+ever missed, the evening leg still fills the orders — so nothing breaks.
+
+### Going live (real orders)
+
+When you're ready to trade real money, see [`live/README.md`](live/README.md). It uses the
+same two legs; the morning one places real orders at the open. It runs as a **dry run by
+default** (prints what it would send, sends nothing) until you explicitly enable it, and it
+needs the whitelisted **static IP** and a **daily-refreshed Upstox token**.
+
 ---
 
 ## Daily use

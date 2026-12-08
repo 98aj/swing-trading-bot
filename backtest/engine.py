@@ -256,6 +256,7 @@ class Simulator:
         self.last_rank = pd.Series(dtype=float)
         self.stale: dict[str, int] = {}   # consecutive days a holding had no price
         self.log: list[str] = []      # human-readable events from the latest step
+        self.open_done: str | None = None  # paper/live: date (ISO) whose open leg ran but close leg has not
 
     # ------------------------------------------------------------ signals
     def _signals(self):
@@ -380,9 +381,19 @@ class Simulator:
 
     # ------------------------------------------------------------ one trading day
     def step(self, d: pd.Timestamp, next_day: pd.Timestamp | None):
-        p, O, C = self.p, self.O, self.C
+        """One full trading day. The backtest calls this; it runs both legs back to
+        back, so backtest results are unchanged. Paper and live trading instead call
+        the two legs at their real-world times: step_open() in the morning (execute
+        queued orders at the open) and step_close() in the evening (mark the close and
+        decide the next orders)."""
+        self.step_open(d)
+        self.step_close(d, next_day)
+
+    def step_open(self, d: pd.Timestamp):
+        """Morning leg: fill the queued sells and buys at today's official open.
+        In live trading this is the moment real orders hit the exchange at the open."""
+        p, O = self.p, self.O
         self.log = []
-        week_end = next_day is None or next_day.to_period("W") != d.to_period("W")
 
         # 1) sells at open
         for sym in list(self.pending_sell):
@@ -429,6 +440,13 @@ class Simulator:
                     if qty > 0:
                         self._buy(tgt_sym, qty, f, d)
             self.sleeve_target = None
+
+    def step_close(self, d: pd.Timestamp, next_day: pd.Timestamp | None):
+        """Evening leg (after the close): mark to market, settle FY-end tax, run the
+        trailing stops, and at a week-end rank the universe to decide the orders that
+        the next step_open() will execute at the open. Sets last_date."""
+        p, C = self.p, self.C
+        week_end = next_day is None or next_day.to_period("W") != d.to_period("W")
 
         # 5) mark to market, interest on idle cash
         if self.started:
@@ -552,6 +570,7 @@ class Simulator:
             last_px=self.last_px, week_count=self.week_count, started=self.started,
             stale=self.stale,
             last_date=self.last_date.isoformat() if self.last_date is not None else None,
+            open_done=self.open_done,
         )
 
     @classmethod
@@ -574,6 +593,7 @@ class Simulator:
         sim.stale = dict(state.get("stale", {}))
         sim.week_count, sim.started = state["week_count"], state["started"]
         sim.last_date = pd.Timestamp(state["last_date"]) if state["last_date"] else None
+        sim.open_done = state.get("open_done")
         return sim
 
 
