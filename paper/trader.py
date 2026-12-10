@@ -21,6 +21,7 @@ import argparse
 import json
 import sys
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -96,6 +97,41 @@ def _journal_step(sim):
     print("\n".join(lines))
 
 
+def _prev_trading_day(d, holidays):
+    d -= timedelta(days=1)
+    while not is_trading_day(d, holidays):
+        d -= timedelta(days=1)
+    return d
+
+
+def _catch_up(sim, days, holidays) -> int:
+    """Process every day in `days` after sim.last_date. A day whose open leg already
+    ran (open_done) only gets its close leg; any other day runs both legs, exactly like
+    the backtest. Returns how many days were processed."""
+    dates = sim.C.index
+    n = 0
+    for d in days[days > sim.last_date]:
+        k = dates.get_loc(d)
+        nxt = _next_day(sim, dates, k, holidays)
+        if sim.open_done == str(d.date()):
+            sim.step_close(d, nxt)
+        else:
+            sim.step(d, nxt)
+        sim.open_done = None
+        _journal_step(sim)
+        n += 1
+    return n
+
+
+def _open_symbols(sim) -> set[str]:
+    """Every symbol the next open can trade: queued buys/sells, holdings (incl. sleeve
+    ETFs), and the sleeve target ETF."""
+    syms = {s for s, _ in sim.pending_buy} | set(sim.pending_sell) | set(sim.pos)
+    if sim.sleeve_target and sim.sleeve_target[0]:
+        syms.add(sim.sleeve_target[0])
+    return syms
+
+
 def cmd_open(a):
     """MORNING leg: execute the orders queued last evening at today's real open.
     Run in the NSE pre-open/open window (~9:20 IST). This mirrors how live trading
@@ -112,9 +148,26 @@ def cmd_open(a):
     if pre.get("open_done") == str(today):
         print(f"Open leg already executed today ({today}). Nothing to do.")
         return
-    syms = ({s for s, _ in pre.get("pending_buy", [])}
-            | set(pre.get("pending_sell", {})) | set(pre.get("pos", {})))
+    td = pd.Timestamp(today)
+
+    # 1) Behind schedule (a missed evening run, or a whole missed day)? Then the cache
+    #    lacks final candles for those days: refresh it fully before catching up, so
+    #    missed days are closed on real closing prices, never on a provisional 9:20 row.
+    last = pd.Timestamp(pre["last_date"]).date() if pre.get("last_date") else None
+    behind = bool(pre.get("open_done")) or (last is not None and last < _prev_trading_day(today, holidays))
+    if behind and not a.no_update:
+        print("Catching up on missed days: fetching final daily candles ...", flush=True)
+        problems = update(extra=tuple(pre["pos"]) + tuple(s for s, _ in pre["pending_buy"]))
+        if problems:
+            print("Data problems:", *problems, sep="\n  ")
+    panel = load_panel()
+    sim = load(panel)
+    _catch_up(sim, sim.C.index[sim.C.index < td], holidays)
+
+    # 2) Fetch today's opening print for every symbol today's open can touch.
+    syms = _open_symbols(sim)
     if not syms:
+        save(sim)
         print("No orders queued for today's open; nothing to execute.")
         return
     if not a.no_update:
@@ -122,19 +175,14 @@ def cmd_open(a):
         problems = update_intraday(tuple(sorted(syms)))
         if problems:
             print("Data problems:", *problems, sep="\n  ")
-    panel = load_panel()
-    sim = load(panel)
-    dates = sim.C.index
-    td = pd.Timestamp(today)
-    if td not in dates:
+        save(sim)                    # keep the catch-up, then reload with today's row
+        panel = load_panel()
+        sim = load(panel)
+    if td not in sim.C.index:
+        save(sim)
         print(f"Today's ({today}) open is not available yet; run again after ~9:20 IST.")
         return
-    # catch up any fully-complete days missed before today (run both legs, like the backtest)
-    for d in dates[(dates > sim.last_date) & (dates < td)]:
-        k = dates.get_loc(d)
-        sim.step(d, _next_day(sim, dates, k, holidays))
-        _journal_step(sim)
-    # today's execution leg only; the close leg runs this evening via `daily`
+    # 3) today's execution leg only; the close leg runs this evening via `daily`
     sim.step_open(td)
     sim.open_done = str(today)
     save(sim)
@@ -164,28 +212,15 @@ def cmd_daily(a):
     sim = load(panel)
     holidays = nse_holidays()
     dates = sim.C.index
-
-    # 1) if this morning's open leg ran, close that same day now (MTM + next signals)
-    od = sim.open_done
-    if od:
-        td = pd.Timestamp(od)
-        if td in dates and (sim.last_date is None or td > sim.last_date):
-            k = dates.get_loc(td)
-            sim.step_close(td, _next_day(sim, dates, k, holidays))
-            sim.open_done = None
-            _journal_step(sim)
-        else:
-            print(f"Open leg from {od} can't be closed yet (final candle missing); will retry next run.")
-
-    # 2) catch up any remaining complete days (covers a missed morning or evening run;
-    #    these run both legs at once, exactly like the backtest)
-    new = dates[dates > sim.last_date]
-    if len(new) == 0 and not od:
-        print(f"No new trading day since {sim.last_date.date()}.")
-    for d in new:
-        k = dates.get_loc(d)
-        sim.step(d, _next_day(sim, dates, k, holidays))
-        _journal_step(sim)
+    # Before ~3:45 pm IST today's row (if any) is only the morning's provisional candle,
+    # so today is not closed yet; it is processed by the run after the close.
+    now = now_ist()
+    if is_trading_day(now.date(), holidays) and (now.hour, now.minute) < (15, 45):
+        dates = dates[dates < pd.Timestamp(now.date())]
+    # Close the day whose open leg ran this morning, and catch up any missed days
+    # (those run both legs at once, exactly like the backtest).
+    if _catch_up(sim, dates, holidays) == 0:
+        print(f"No new trading day to close since {sim.last_date.date()}.")
     save(sim)
     write_reports(sim, panel)
     warn_stale(sim)

@@ -24,6 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://api.upstox.com/v2"
 
 
+class BrokerError(RuntimeError):
+    """Upstox answered with an error (expired token, static-IP block UDAPI1221, ...)."""
+
+
 def load_env() -> dict[str, str]:
     """Minimal .env reader (no dependency). Returns {} if the file is missing."""
     env: dict[str, str] = {}
@@ -48,51 +52,77 @@ class Upstox:
                                "Authorization": f"Bearer {self.token}"})
 
     # -- helpers -----------------------------------------------------------
-    def _get(self, path: str, **params):
+    def _get(self, path: str, **params) -> dict:
         r = self.s.get(f"{BASE}{path}", params=params, timeout=30)
-        return r.json()
+        try:
+            return r.json()
+        except ValueError:
+            return {"status": "error", "errors": [f"HTTP {r.status_code}: not JSON"]}
+
+    def _data(self, path: str, **params):
+        """GET and return `data`, raising BrokerError on any Upstox error, so an auth or
+        static-IP failure is never mistaken for an empty account."""
+        j = self._get(path, **params)
+        if j.get("status") != "success":
+            raise BrokerError(str(j.get("errors") or j))
+        return j.get("data")
 
     def check_auth(self) -> tuple[bool, str]:
         """Is the access token present and valid today? (tokens expire ~03:30 IST daily)."""
         if not self.token:
             return False, "no UPSTOX_ACCESS_TOKEN in .env"
-        j = self._get("/user/profile")
-        if j.get("status") == "success":
-            return True, j.get("data", {}).get("user_name", "ok")
-        return False, str(j.get("errors") or j)
-
-    # -- reads (always real) ----------------------------------------------
-    def funds(self) -> float:
-        """Available cash for the equity (SEC) segment, or -1 if it can't be read."""
-        j = self._get("/user/get-funds-and-margin", segment="SEC")
         try:
-            return float(j["data"]["equity"]["available_margin"])
-        except Exception:
-            return -1.0
+            return True, (self._data("/user/profile") or {}).get("user_name", "ok")
+        except BrokerError as e:
+            return False, str(e)
+
+    # -- reads (always real; raise BrokerError on failure) -----------------
+    def funds(self) -> float:
+        """Available cash for the equity (SEC) segment."""
+        return float(self._data("/user/get-funds-and-margin", segment="SEC")["equity"]["available_margin"])
 
     def positions(self) -> list[dict]:
-        return self._get("/portfolio/short-term-positions").get("data", []) or []
+        return self._data("/portfolio/short-term-positions") or []
 
     def holdings(self) -> list[dict]:
-        return self._get("/portfolio/long-term-holdings").get("data", []) or []
+        return self._data("/portfolio/long-term-holdings") or []
+
+    def holdings_book(self) -> dict[str, dict]:
+        """{instrument_token: {"qty", "last_price"}} for delivery holdings.
+        NOTE (unverified against Upstox docs): it is not documented whether `quantity`
+        already includes shares bought yesterday (`t1_quantity`). Taking the larger of the
+        two is right under either meaning for a position bought in one go, as this
+        strategy does. `live.run reconcile` shows what actually filled."""
+        book = {}
+        for h in self.holdings():
+            qty = max(int(h.get("quantity") or 0), int(h.get("t1_quantity") or 0))
+            if h.get("instrument_token") and qty > 0:
+                book[h["instrument_token"]] = {
+                    "qty": qty, "last_price": float(h.get("last_price") or h.get("close_price") or 0)}
+        return book
 
     def order_status(self, order_id: str) -> dict:
-        return self._get("/order/details", order_id=order_id).get("data", {}) or {}
+        return self._data("/order/details", order_id=order_id) or {}
 
     # -- the one write -----------------------------------------------------
     def place_order(self, instrument_token: str, side: str, qty: int,
-                    product: str = "D", tag: str = "swingbot") -> dict:
+                    product: str = "D", tag: str = "swingbot", amo: bool = False) -> dict:
         """Place a MARKET order (DAY). In the NSE pre-open window a market order joins
-        the opening auction and fills at the opening price. Returns a dict with
+        the opening auction and fills at the opening price. amo=True places it as an
+        After-Market Order (Upstox window ~4:05 pm–midnight IST for equity; not allowed
+        for ETFs), which the exchange receives at the next pre-open. Returns a dict with
         order_id (or a dry-run marker). Never sends unless dry_run is False."""
         body = {"quantity": int(qty), "product": product, "validity": "DAY", "price": 0,
                 "tag": tag, "instrument_token": instrument_token, "order_type": "MARKET",
                 "transaction_type": side.upper(), "disclosed_quantity": 0,
-                "trigger_price": 0, "is_amo": False}
+                "trigger_price": 0, "is_amo": bool(amo)}
         if self.dry_run:
             return {"dry_run": True, "order_id": None, "sent": body}
         r = self.s.post(f"{BASE}/order/place", data=json.dumps(body),
                         headers={"Content-Type": "application/json"}, timeout=30)
-        j = r.json()
+        try:
+            j = r.json()
+        except ValueError:
+            j = {"status": "error", "errors": [f"HTTP {r.status_code}: not JSON"]}
         oid = (j.get("data") or {}).get("order_id")
         return {"dry_run": False, "order_id": oid, "response": j}

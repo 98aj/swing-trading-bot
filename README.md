@@ -144,10 +144,11 @@ old evening task — it stays, and it's the safety net if the morning run is eve
 
 ### Going live (real orders)
 
-When you're ready to trade real money, see [`live/README.md`](live/README.md). It uses the
-same two legs; the morning one places real orders at the open. It runs as a **dry run by
-default** (prints what it would send, sends nothing) until you explicitly enable it, and it
-needs the whitelisted **static IP** and a **daily-refreshed Upstox token**.
+When you're ready to trade real money, see [`live/README.md`](live/README.md). It copies the
+paper account's decisions into your Upstox account each evening (as after-market orders that
+fill at the next open), sized for your account. It runs as a **dry run** (prints what it
+would send, sends nothing) until you add the line `LIVE_TRADING=yes` to your `.env` file,
+and it needs the whitelisted **static IP** and a **daily-refreshed Upstox token**.
 
 ---
 

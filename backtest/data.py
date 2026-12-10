@@ -282,17 +282,22 @@ def update(lists: tuple[str, ...] = ("nifty200",), extra: tuple[str, ...] = (),
                 new = fetch(key, date(2010, 1, 1), today)
             else:
                 recent = fetch(key, old.index[-1].date() - timedelta(days=days_back), today)
-                overlap = old.index.intersection(recent.index)
+                # the newest cached row may be a provisional morning candle (update_intraday);
+                # its close was a 9:20 price, so leave it out of the corporate-action check
+                overlap = old.index[:-1].intersection(recent.index)
                 if len(overlap) and ((recent.loc[overlap, "close"] / old.loc[overlap, "close"] - 1)
                                      .abs().max() > 0.01):
                     print(f"{sym}: past prices re-adjusted (corporate action) -> full reload")
                     new = fetch(key, date(2010, 1, 1), today)
                 else:
                     new = pd.concat([old[~old.index.isin(recent.index)], recent]).sort_index()
-            if after_close and (new.empty or new.index[-1].date() < today):
+            if after_close:
+                # always take the final candle after the close: today's row may already
+                # exist as a provisional morning candle whose close is a 9:20 price
                 tc = _today_candle(key)
                 if not tc.empty and tc.index[-1].date() == today:
-                    new = pd.concat([new, tc.loc[[tc.index[-1]]]]).sort_index()
+                    row = tc.loc[[tc.index[-1]]]
+                    new = pd.concat([new[~new.index.isin(row.index)], row]).sort_index()
             new = new[~new.index.duplicated(keep="last")]
             new.to_csv(out)
             time.sleep(0.05)
